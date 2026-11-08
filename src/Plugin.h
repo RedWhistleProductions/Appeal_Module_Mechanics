@@ -18,28 +18,33 @@
 
     public:
 
+        Plugin() = default;
+        Plugin(const Plugin&) = delete;
+        Plugin &operator=(const Plugin&) = delete;
         void Load(std::string File);
         void Unload();
-        template<typename T>void Assign(std::string Key, T &func);
+        template<typename T>void Assign(std::string Key, T &func, bool Optional = false);
 
         ~Plugin();
     };
 
     template<typename T>
-    void Plugin::Assign(std::string Key, T &func)
+    void Plugin::Assign(std::string Key, T &func, bool Optional)
     {
+        dlerror();
+        func = nullptr;
+        if(!handle) return;
+        dlerror();
         void *Value = dlsym(handle, Key.c_str());
-        if ((error = dlerror()) != NULL)  
+        func = reinterpret_cast<T>(Value);
+        if ((error = dlerror()) != NULL)
         {
-            std::cout << "Error: " << Key << " not found" << std::endl;
-        } 
-        else
-        {
-            func = reinterpret_cast<decltype(func)>(Value);
+            func = nullptr;
+            if(!Optional) std::cout << "Error: " << Key << " not found" << std::endl;
         }
     }
 
-    
+
 #endif
 
 #ifdef __MINGW32__
@@ -55,15 +60,18 @@ class Plugin
     void (*Destructor)() = nullptr;
 
     public:
+    Plugin() = default;
+    Plugin(const Plugin&) = delete;
+    Plugin &operator=(const Plugin&) = delete;
     void Load(std::string File);
     void Unload();
     template<typename T>
-    void Assign(std::string Key, T &func);
+    void Assign(std::string Key, T &func, bool Optional = false);
     ~Plugin();
 };
 
 template<typename T>
-void Plugin::Assign(std::string Key, T &func)
+void Plugin::Assign(std::string Key, T &func, bool Optional)
 {
     if(handle != 0){
 	func = (T)GetProcAddress(handle, Key.c_str());

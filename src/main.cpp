@@ -1,5 +1,7 @@
 #include "Plugin.h"
 #include "Data_Source.h"
+#include "Module_Data.h"
+#include "Named_List.h"
 
 #include <iostream>
 #include <map>
@@ -18,6 +20,8 @@ namespace
         void (*Digital)(std::string Entity, std::string Action) = nullptr;
         void (*Analog)(std::string Entity, std::string Action, int Value) = nullptr;
         void (*Set)(std::string Entity, std::string Key, std::string Value) = nullptr;
+        void (*Select)(std::string Entity) = nullptr;
+        std::string (*Get)(std::string Entity, std::string Key) = nullptr;
     };
 
     struct Plugin_Slot
@@ -36,6 +40,59 @@ namespace
     std::string Load_Mode = "Manual";
     std::map<std::string, Plugin_Slot> Plugins;
     std::map<std::string, std::string> Entity_Modes;
+    std::string Selected_Entity;
+    Named_List<Module_Data> *Globals = nullptr;
+
+    bool Is_Selected_Action(std::string Command)
+    {
+        if(Command.size() >= 7 && Command.substr(Command.size() - 7) == "_Analog")
+            Command.resize(Command.size() - 7);
+        for(const auto &Action : {"Stand", "Stop", "Walk", "Run", "Jump", "Duck_Stand", "Duck_Walk",
+            "Move_Left", "Move_Right", "Move_Up", "Move_Down", "Move_Forward", "Move_Backward",
+            "Strafe_Left", "Strafe_Right", "Turn_Left", "Turn_Right", "Look_Up", "Look_Down"})
+            if(Command == Action) return true;
+        return false;
+    }
+
+    void Set_Global(const std::string &Name, const std::string &Type, const std::string &Value)
+    {
+        if(Globals == nullptr) return;
+        Module_Data Data;
+        Data.Module_Name = "Mechanics";
+        Data.Name = Name;
+        Data.Type = Type;
+        Data.Value = Value;
+        if(Globals->Find("Mechanics." + Name)) Globals->Current->Value = Data;
+        else Globals->Add_Node("Mechanics." + Name, Data);
+    }
+
+    void Publish(const std::string &Entity)
+    {
+        auto Mode = Entity_Modes.find(Entity);
+        if(Mode == Entity_Modes.end()) return;
+        auto Found = Plugins.find(Mode->second);
+        if(Found == Plugins.end()) return;
+        Set_Global(Entity + ".Plugin", "string", Mode->second);
+        auto Get = Found->second.Functions.Get;
+        if(Get == nullptr)
+        {
+            Set_Global(Entity + ".Mode", "string", Mode->second);
+            Set_Global(Entity + ".Action", "string", "");
+            Set_Global(Entity + ".Orientation", "string", "");
+            return;
+        }
+        for(const auto &Key : {"Mode", "Action", "Orientation", "Speed", "Run_Multiplier", "Duck_Multiplier",
+            "Jump_Speed", "Gravity", "Delta_Time", "Ground_Height", "Position_X", "Position_Y",
+            "Position_Z", "Velocity_X", "Velocity_Y", "Velocity_Z", "Duck_Amount", "Input", "Grounded",
+            "External_Physics", "Facing_X", "Facing_Y", "Yaw", "Pitch", "Turn_Speed", "Look_Speed"})
+        {
+            std::string Type = "float";
+            if(std::string(Key) == "Mode" || std::string(Key) == "Action" || std::string(Key) == "Orientation") Type = "string";
+            else if((std::string(Key) == "Grounded" || std::string(Key) == "External_Physics")) Type = "bool";
+            else if(std::string(Key) == "Input") Type = "int";
+            Set_Global(Entity + "." + Key, Type, Get(Entity, Key));
+        }
+    }
 
     template<typename T>
     void Assign(Plugin_Slot &Slot, std::string Name, T &Function)
@@ -85,6 +142,8 @@ namespace
         Assign(Slot, "Digital", Slot.Functions.Digital);
         Assign(Slot, "Analog", Slot.Functions.Analog);
         Assign(Slot, "Set", Slot.Functions.Set);
+        Slot.Loaded_Plugin->Assign("Select", Slot.Functions.Select, true);
+        Slot.Loaded_Plugin->Assign("Get", Slot.Functions.Get, true);
 
         if(Slot.Functions.Debug != nullptr) Slot.Functions.Debug(Module_Debug);
         if(Slot.Functions.Set_Paths != nullptr) Slot.Functions.Set_Paths(Resources_Path);
@@ -147,6 +206,13 @@ extern "C" void Init(std::string File)
     Slot.File = File;
     Slot.Should_Load = true;
     Load_Slot(Slot);
+}
+
+extern "C" void Init_Globals(std::string File, Named_List<Module_Data> *Shared_Globals)
+{
+    Globals = Shared_Globals;
+    Set_Global("Selected_Entity", "string", "");
+    Init(File);
 }
 
 extern "C" void Interpreter(Data_Source *Data)
@@ -269,6 +335,40 @@ extern "C" void Interpreter(Data_Source *Data)
                       << " file=" << Slot.File << std::endl;
         }
     }
+    else if(Command == "Select")
+    {
+        std::string Entity;
+        *Data >> Entity;
+        if(Entity.empty() || Entity == "All") return;
+        if(Entity_Modes.count(Entity) == 0)
+        {
+            Plugin_Slot *Slot = Find_Slot("Default");
+            if(Slot == nullptr || !Load_Slot(*Slot)) return;
+            Entity_Modes[Entity] = "Default";
+            ++Slot->Users;
+            if(Slot->Functions.Enter != nullptr) Slot->Functions.Enter(Entity);
+        }
+        Selected_Entity = Entity;
+        Set_Global("Selected_Entity", "string", Entity);
+        Plugin_Slot *Slot = Find_Slot(Entity_Modes[Entity]);
+        if(Slot != nullptr && Slot->Functions.Select != nullptr) Slot->Functions.Select(Entity);
+        Publish(Entity);
+    }
+    else if(Is_Selected_Action(Command))
+    {
+        const bool Is_Analog = Command.size() >= 7 && Command.substr(Command.size() - 7) == "_Analog";
+        int Value = 0;
+        if(Is_Analog) { *Data >> Value; Command.resize(Command.size() - 7); }
+        auto Mode = Entity_Modes.find(Selected_Entity);
+        if(Mode == Entity_Modes.end()) return;
+        Plugin_Slot *Slot = Find_Slot(Mode->second);
+        if(Slot == nullptr) return;
+        if(Is_Analog && Slot->Functions.Analog != nullptr)
+            Slot->Functions.Analog(Selected_Entity, Command, Value);
+        else if(!Is_Analog && Slot->Functions.Digital != nullptr)
+            Slot->Functions.Digital(Selected_Entity, Command);
+        Publish(Selected_Entity);
+    }
     else if(Command == "Use")
     {
         std::string Entity, Plugin_Name;
@@ -280,7 +380,7 @@ extern "C" void Interpreter(Data_Source *Data)
         {
             return;
         }
-        Load_Slot(*New_Slot);
+        if(!Load_Slot(*New_Slot)) return;
 
         auto Existing_Mode = Entity_Modes.find(Entity);
         if(Existing_Mode != Entity_Modes.end())
@@ -296,6 +396,9 @@ extern "C" void Interpreter(Data_Source *Data)
         Entity_Modes[Entity] = Plugin_Name;
         ++New_Slot->Users;
         if(New_Slot->Functions.Enter != nullptr) New_Slot->Functions.Enter(Entity);
+        Selected_Entity = Entity;
+        Set_Global("Selected_Entity", "string", Entity);
+        Publish(Entity);
         if(Load_Mode == "On_Demand") Apply_Plan();
     }
     else if(Command == "Release")
@@ -312,6 +415,15 @@ extern "C" void Interpreter(Data_Source *Data)
                 if(Slot->Users > 0) --Slot->Users;
             }
             Entity_Modes.erase(Existing_Mode);
+            Set_Global(Entity + ".Plugin", "string", "");
+            Set_Global(Entity + ".Mode", "string", "");
+            Set_Global(Entity + ".Action", "string", "");
+            Set_Global(Entity + ".Orientation", "string", "");
+            if(Selected_Entity == Entity)
+            {
+                Selected_Entity.clear();
+                Set_Global("Selected_Entity", "string", "");
+            }
             if(Load_Mode == "On_Demand") Apply_Plan();
         }
     }
@@ -327,6 +439,7 @@ extern "C" void Interpreter(Data_Source *Data)
                 if(Slot != nullptr && Slot->Functions.Update != nullptr)
                 {
                     Slot->Functions.Update(Pair.first);
+                    Publish(Pair.first);
                 }
             }
         }
@@ -339,6 +452,7 @@ extern "C" void Interpreter(Data_Source *Data)
                 if(Slot != nullptr && Slot->Functions.Update != nullptr)
                 {
                     Slot->Functions.Update(Entity);
+                    Publish(Entity);
                 }
             }
         }
@@ -355,6 +469,7 @@ extern "C" void Interpreter(Data_Source *Data)
             if(Slot != nullptr && Slot->Functions.Digital != nullptr)
             {
                 Slot->Functions.Digital(Entity, Action);
+                Publish(Entity);
             }
         }
     }
@@ -372,7 +487,17 @@ extern "C" void Interpreter(Data_Source *Data)
             if(Slot != nullptr && Slot->Functions.Analog != nullptr)
             {
                 Slot->Functions.Analog(Entity, Action, Value);
+                Publish(Entity);
             }
+        }
+    }
+    else if(Command == "Get")
+    {
+        std::string Entity,Key; *Data >> Entity; *Data >> Key;
+        auto Mode=Entity_Modes.find(Entity);
+        if(Mode!=Entity_Modes.end()) {
+            auto* Slot=Find_Slot(Mode->second);
+            if(Slot && Slot->Functions.Get) Data->Return_Value(Slot->Functions.Get(Entity,Key));
         }
     }
     else if(Command == "Set")
@@ -388,6 +513,7 @@ extern "C" void Interpreter(Data_Source *Data)
             if(Slot != nullptr && Slot->Functions.Set != nullptr)
             {
                 Slot->Functions.Set(Entity, Key, Value);
+                Publish(Entity);
             }
         }
     }
@@ -395,4 +521,12 @@ extern "C" void Interpreter(Data_Source *Data)
     {
         if(Module_Debug) std::cout << "\tError: " << Command << " not found in Mechanics Dictionary" << std::endl;
     }
+}
+
+extern "C" void Shutdown()
+{
+    Entity_Modes.clear();
+    Selected_Entity.clear();
+    Plugins.clear();
+    Globals = nullptr;
 }
