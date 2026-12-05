@@ -13,8 +13,8 @@ output="$root/Dist/${package}_${deb_version}_${arch}.deb"
 
 make -C "$root" clean all
 rm -rf "$stage"
-mkdir -p "$stage/DEBIAN" "$stage/usr/share/appeal/Resources/Modules/$module" "$stage/usr/share/doc/$package"
-cp "$root/$module.so" "$stage/usr/share/appeal/Resources/Modules/$module/"
+mkdir -p "$stage/DEBIAN" "$stage/usr/share/appeal/Modules/$module" "$stage/usr/share/doc/$package"
+cp "$root/$module.so" "$stage/usr/share/appeal/Modules/$module/"
 cp "$root/LICENSE" "$stage/usr/share/doc/$package/copyright"
 
 cat > "$stage/DEBIAN/control" <<CONTROL

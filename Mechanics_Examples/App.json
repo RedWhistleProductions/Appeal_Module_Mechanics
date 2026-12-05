@@ -1,0 +1,7 @@
+{
+  "schema": "appeal.app.v1",
+  "id": "Mechanics_Examples",
+  "name": "Mechanics Examples",
+  "type": "Other",
+  "entry": "Appeal/Main.Appeal"
+}

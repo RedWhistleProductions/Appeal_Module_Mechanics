@@ -52,11 +52,17 @@
             Unload();
         }
 
-        std::wstring wFile(File.begin(), File.end());
-        handle = LoadLibraryW(wFile.c_str());
+        // DLL_LOAD_DIR requires a native absolute Windows path.
+        std::string native = File;
+        for (char& c : native) if (c == '/') c = '\\';
+        int length = MultiByteToWideChar(CP_UTF8, 0, native.c_str(), -1, nullptr, 0);
+        std::wstring wFile(length, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, native.c_str(), -1, &wFile[0], length);
+        handle = LoadLibraryExW(wFile.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
         if (!handle)
         {
-            std::cerr << "Failed to load DLL: " << GetLastError() << std::endl;
+            const DWORD Error=GetLastError();
+            std::cerr << "Failed to load DLL " << File << ": " << Error << std::endl;
             exit(1);
         }
         else

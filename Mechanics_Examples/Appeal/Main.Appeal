@@ -1,0 +1,8 @@
+Add_Dynamic_Module Mechanics Appeal_Default_2D_Side_Scrolling_Mechanics
+Mechanics Select Example
+Mechanics Set Example Speed 10
+Mechanics Walk
+Print_Global Mechanics.Example.Velocity_X
+Mechanics Walk_Analog -50
+Print_Global Mechanics.Example.Velocity_X
+Done
